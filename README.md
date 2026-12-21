@@ -17,7 +17,7 @@ Rich Text Editor and/or contribute bugfixes and enhancements.
 
 To update the plugin run `npm install` to install the dependencies. Run 
 `npm run build` to build the plugin. The source files are located in the `/src/`
-directory. The package is compiled using Node 20.
+directory. The package is compiled using Node 24.
 
 To update the TinyMCE core, you have to change the `tinymcerte.tiny_url` system setting.
 

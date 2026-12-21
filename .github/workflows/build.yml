@@ -12,36 +12,78 @@ jobs:
     # Steps represent a sequence of tasks that will be executed as part of the job
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Get Branch Name
         uses: nelonoel/branch-name@v1.0.1
 
       - run: echo "BRANCH_NAME=${BRANCH_NAME}" >> $GITHUB_ENV
 
-      - name: Build & Deploy GPM Package
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build assets
+        run: npm run build
+
+      - name: Configure deployment SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/deploy-ssh"
+          printf '%s\n' "$DEPLOY_KEY" > "$RUNNER_TEMP/deploy-ssh/key"
+          chmod 600 "$RUNNER_TEMP/deploy-ssh/key"
+          ssh-keyscan -H "$DEPLOY_HOST" > "$RUNNER_TEMP/deploy-ssh/known_hosts"
+
+      - name: Prepare deployment checkout
         uses: appleboy/ssh-action@v1.0.3
         env:
           BRANCH: ${{ env.BRANCH_NAME }}
+          COMMIT: ${{ github.sha }}
         with:
           command_timeout: 20m
           host: ${{ secrets.DEPLOY_HOST }}
           key: ${{ secrets.DEPLOY_KEY }}
           username: ${{ secrets.DEPLOY_USER }}
-          envs: BRANCH
+          envs: BRANCH,COMMIT
           script_stop: true
           script: |
             cd /www/pkgs/tinymcerte/
             git add .
             git stash
             git fetch origin
-            git checkout -f $BRANCH
-            git pull origin $BRANCH
+            git checkout -f "$BRANCH"
+            git pull origin "$BRANCH"
+            test "$(git rev-parse HEAD)" = "$COMMIT"
             cd /www/pkgs/tinymcerte/core/components/tinymcerte/
             /home/.bin/composer install --no-dev
+
+      - name: Sync built assets
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          rsync -az --delete \
+            -e "ssh -i $RUNNER_TEMP/deploy-ssh/key -o UserKnownHostsFile=$RUNNER_TEMP/deploy-ssh/known_hosts -o StrictHostKeyChecking=yes" \
+            assets/components/tinymcerte/mgr/ \
+            "$DEPLOY_USER@$DEPLOY_HOST:/www/pkgs/tinymcerte/assets/components/tinymcerte/mgr/"
+
+      - name: Build GPM Package
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          command_timeout: 20m
+          host: ${{ secrets.DEPLOY_HOST }}
+          key: ${{ secrets.DEPLOY_KEY }}
+          username: ${{ secrets.DEPLOY_USER }}
+          script_stop: true
+          script: |
             cd /www/pkgs/tinymcerte/
-            npm install
-            npm run build
             rm -rf _packages
             /www/pkgs/gpm/cli/bin/gpm package:update --pkg tinymcerte --updateDB=alter
             /www/pkgs/gpm/cli/bin/gpm package:build --pkg tinymcerte
